@@ -3,8 +3,8 @@ import { expect, test } from '@playwright/test';
 
 const key = 'abl-analytics-consent';
 const prompt = (page) => page.getByRole('dialog');
-const accept = (page) => prompt(page).locator('[data-abl-consent-accept]');
-const decline = (page) => prompt(page).locator('[data-abl-consent-decline]');
+const accept = (page) => prompt(page).locator(':scope > .abl-consent-actions [data-abl-consent-accept]');
+const decline = (page) => prompt(page).locator(':scope > .abl-consent-actions [data-abl-consent-decline]');
 const opener = (page) => page.getByRole('link', { name: 'Privacy choices' });
 const stored = (page) => page.evaluate((name) => localStorage.getItem(name), key);
 
@@ -223,6 +223,27 @@ test('explicit notice can opt out and remains off after reloading', async ({ pag
   expect(hits).toHaveLength(1);
 });
 
+test('closes the notice prompt when the withdrawal write succeeds on retry', async ({ page }) => {
+  await page.addInitScript((name) => {
+    localStorage.setItem(name, 'accepted:notice:v1');
+    const setItem = Storage.prototype.setItem;
+    let failed = false;
+    Storage.prototype.setItem = function (candidate, value) {
+      if (candidate === name && value === 'declined' && !failed) {
+        failed = true;
+        throw new Error('Temporary storage failure');
+      }
+      setItem.call(this, candidate, value);
+    };
+  }, key);
+  await visit(page, '/?scenario=notice');
+  await opener(page).click();
+  await decline(page).click();
+  expect(await stored(page)).toBe('declined');
+  await expect(prompt(page)).toBeHidden();
+  await expect(page.locator('html')).toHaveAttribute('data-grant', 'false');
+});
+
 test('requires opt-in after a notice grant on the same revision', async ({ page }) => {
   const hits = monitor(page);
   await visit(page, '/?scenario=notice');
@@ -280,3 +301,105 @@ for (const theme of ['light', 'dark']) {
     expect(results.violations.map(({ id, nodes }) => [id, nodes.map(({ target }) => target)])).toEqual([]);
   });
 }
+
+const marketingKey = 'abl-marketing-consent';
+const marketingGroup = (page) => page.getByRole('region', { name: 'Marketing' });
+const marketingAllowed = (page) => page.evaluate(async () => {
+  const consent = await import('/abl-legal/consent.js');
+  return consent.marketingAllowed();
+});
+
+test('allows and withdraws marketing independently after accepting analytics alone', async ({ context, page }) => {
+  const hits = monitor(page);
+  await visit(page, '/?scenario=marketing');
+  await accept(page).click();
+  await expect.poll(() => hits.length).toBe(1);
+  expect(await marketingAllowed(page)).toBe(false);
+  await expect(marketingGroup(page).getByRole('heading', { name: 'Marketing' })).toBeFocused();
+  await marketingGroup(page).getByRole('button', { name: 'Accept marketing' }).click();
+  await expect(prompt(page)).toBeHidden();
+  await expect(page.locator('html')).toHaveAttribute('data-marketing-grant', 'true');
+  expect(await marketingAllowed(page)).toBe(true);
+
+  const second = await context.newPage();
+  await visit(second, '/?scenario=marketing');
+  await expect(prompt(second)).toBeHidden();
+  expect(await marketingAllowed(second)).toBe(true);
+  await opener(page).click();
+  await marketingGroup(page).getByRole('button', { name: 'Withdraw marketing permission' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-marketing-grant', 'false');
+  await expect(second.locator('html')).toHaveAttribute('data-marketing-grant', 'false');
+  expect(await marketingAllowed(page)).toBe(false);
+  expect(await stored(page)).toBe('accepted:opt-in:v1');
+  await page.getByRole('button', { name: 'Measure another view' }).click();
+  await expect.poll(() => hits.length).toBe(2);
+});
+
+for (const answer of ['Accept analytics', 'Decline analytics']) {
+  test(`holding Enter on ${answer} leaves marketing undecided`, async ({ page }) => {
+    await visit(page, '/?scenario=marketing');
+    await prompt(page).getByRole('button', { name: answer }).focus();
+    await page.keyboard.down('Enter');
+    await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    await expect(marketingGroup(page).getByRole('heading', { name: 'Marketing' })).toBeFocused();
+    expect(await page.evaluate(name => localStorage.getItem(name), marketingKey)).toBeNull();
+    expect(await marketingAllowed(page)).toBe(false);
+    await page.keyboard.press('Tab');
+    await expect(marketingGroup(page).getByRole('button', { name: 'Accept marketing' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    expect(await marketingAllowed(page)).toBe(true);
+  });
+}
+
+for (const previous of ['accepted:opt-in:m1', 'declined:m1']) {
+  test(`asks only for marketing after revising a saved ${previous} choice`, async ({ page }) => {
+    const hits = monitor(page);
+    await page.addInitScript(({ analyticsKey, marketingKey, previous }) => {
+      localStorage.setItem(analyticsKey, 'accepted:opt-in:v1');
+      localStorage.setItem(marketingKey, previous);
+    }, { analyticsKey: key, marketingKey, previous });
+    await visit(page, '/?scenario=marketing');
+    await expect(prompt(page)).toBeHidden();
+    await visit(page, '/?scenario=marketing-updated');
+    await expect(prompt(page)).toBeVisible();
+    await expect(accept(page)).toHaveAccessibleName('Keep analytics allowed');
+    await expect.poll(() => hits.length).toBe(2);
+    expect(await marketingAllowed(page)).toBe(false);
+    await marketingGroup(page).getByRole('button', { name: 'Decline marketing' }).click();
+    await expect(prompt(page)).toBeHidden();
+    expect(await stored(page)).toBe('accepted:opt-in:v1');
+  });
+}
+
+test('ignores stored marketing permission when the policy disables marketing', async ({ page }) => {
+  await page.addInitScript((name) => localStorage.setItem(name, 'accepted:opt-in:m1'), marketingKey);
+  await visit(page);
+  await expect(marketingGroup(page)).toHaveCount(0);
+  expect(await marketingAllowed(page)).toBe(false);
+});
+
+test('marketing fails closed when storage refuses a choice and leaves analytics alone', async ({ page }) => {
+  await page.addInitScript((name) => {
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (candidate, value) {
+      if (candidate === name) throw new Error('Blocked marketing storage');
+      setItem.call(this, candidate, value);
+    };
+  }, marketingKey);
+  await visit(page, '/?scenario=marketing');
+  await accept(page).click();
+  await marketingGroup(page).getByRole('button', { name: 'Accept marketing' }).click();
+  await expect(marketingGroup(page).getByRole('status')).toContainText('Marketing is off');
+  expect(await marketingAllowed(page)).toBe(false);
+  await expect(page.locator('html')).toHaveAttribute('data-grant', 'true');
+});
+
+test('lets a visitor choose marketing on a site with analytics disabled', async ({ page }) => {
+  await visit(page, '/?scenario=marketing-only');
+  await expect(prompt(page)).toBeVisible();
+  await marketingGroup(page).getByRole('button', { name: 'Accept marketing' }).click();
+  await expect(prompt(page)).toBeHidden();
+  expect(await marketingAllowed(page)).toBe(true);
+  expect(await stored(page)).toBeNull();
+});

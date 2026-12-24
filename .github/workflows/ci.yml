@@ -22,3 +22,38 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run gate
+
+  release:
+    name: Publish v1.1.0
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Publish and verify the tag and release at the version bump
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=v1.1.0
+          version=$(node -p 'require("./package.json").version')
+          if [[ "v$version" != "$tag" ]]; then
+            exit 0
+          fi
+          target=$(git log --first-parent --diff-merges=first-parent --no-patch -n 1 --format=%H \
+            -G '"version": "1\.1\.0"' "$GITHUB_SHA" -- package.json)
+          test -n "$target"
+          if git show-ref --verify --quiet "refs/tags/$tag"; then
+            test "$(git rev-parse "refs/tags/$tag")" = "$target"
+          fi
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$target" --title "$tag" --generate-notes
+          fi
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,tagName --jq '.tagName + " " + (.isDraft | tostring)' | grep -Fx "$tag false"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = "$target"

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { renderConsent, renderPrivacyChoices } from '../src/render-consent.js';
+import { renderPrivacy } from '../src/index.js';
 
 const policy = {
   title: 'Privacy policy',
@@ -35,6 +37,45 @@ const polishCopy = {
   close: 'Zamknij',
   storageError: 'Przeglądarka nie zapisała Twojego wyboru.',
 };
+
+test('preserves the exact v1.0.0 prompt with marketing absent or disabled', () => {
+  const cases = [
+    [policy.analytics, 'd9f6922a1bb6d0e52f8389a7796af49b66c1228aa124ba76110fcddd7a8c58f9'],
+    [{ ...policy.analytics, mode: 'notice', basis: 'Test basis.' }, '4b973b41e91b292541445ba8bfc8c94a65c6f4a28abbf079e53f2f8f37ed99e4'],
+    [{ enabled: false }, 'ce766983a02e50610b81ee51f54181036a1ec3bc7e22356c0dfad5b63cc7ef69'],
+  ];
+  for (const [analytics, expected] of cases) {
+    for (const marketing of [undefined, { enabled: false }]) {
+      const html = renderConsent({ policy: { ...policy, analytics, marketing } });
+      assert.equal(createHash('sha256').update(html).digest('hex'), expected);
+    }
+  }
+});
+
+test('renders site-supplied marketing text and rejects incomplete or invalid disclosures', () => {
+  const marketing = {
+    enabled: true, version: 'ads-v1', label: 'Marketing <opcjonalny>', purpose: 'Pomiar kampanii.',
+    data: 'Identyfikator zakupu.', retention: '30 dni.', recipients: 'Dostawca reklam.', transfers: 'W granicach EOG.',
+    copy: {
+      dialogTitle: 'Ustawienia prywatności', accept: 'Zezwól na marketing', decline: 'Odmów marketingu',
+      keepAllowed: 'Zachowaj zgodę', keepOff: 'Pozostaw wyłączony', withdraw: 'Wycofaj zgodę',
+      storageError: 'Przeglądarka nie zapisała wyboru.',
+    },
+  };
+  const configured = { ...policy, analytics: { enabled: false }, marketing };
+  const html = renderConsent({ policy: configured, copy: polishCopy });
+  assert.match(html, /Marketing &lt;opcjonalny&gt;/);
+  assert.match(html, /Zezwól na marketing/);
+  assert.match(html, /Pomiar kampanii\./);
+  const privacy = renderPrivacy(configured);
+  for (const text of ['Marketing &lt;opcjonalny&gt;', marketing.purpose, marketing.data, marketing.retention, marketing.recipients, marketing.transfers]) {
+    assert.ok(privacy.includes(text));
+  }
+  for (const render of [policy => renderConsent({ policy }), renderPrivacy]) {
+    assert.throws(() => render({ ...configured, marketing: { ...marketing, version: 'bad revision' } }), /marketing.version/);
+    assert.throws(() => render({ ...configured, marketing: { ...marketing, retention: 'TBD' } }), /marketing.retention/);
+  }
+});
 
 test('renders the published opt-in policy with equal choice markup and a local link', () => {
   const html = renderConsent({ policy });

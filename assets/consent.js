@@ -1,13 +1,18 @@
-const storageKey = 'abl-analytics-consent';
-const storageCheckKey = 'abl-analytics-consent-storage-check';
-const consentEvent = 'abl:analytics-consent';
+const analytics = {
+  key: 'abl-analytics-consent', event: 'abl:analytics-consent',
+  fallbackChoice: null, pendingWithdrawal: false,
+};
+const marketing = {
+  key: 'abl-marketing-consent', event: 'abl:marketing-consent',
+  fallbackChoice: null, pendingWithdrawal: false,
+};
 const versionPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
-let fallbackChoice = null;
-let pendingWithdrawal = false;
 let mountedRoot = null;
 let mountedMode = null;
 let mountedVersion = null;
+let mountedMarketing = null;
+let mountedMarketingVersion = null;
 let opener = null;
 let listenersInstalled = false;
 
@@ -19,7 +24,13 @@ function configuration() {
   const root = roots[0];
   const { ablConsentMode: mode, ablConsentVersion: version } = root.dataset;
   const enabled = (mode === 'opt-in' || mode === 'notice') && versionPattern.test(version ?? '');
-  return { root, mode, version: enabled ? version : null };
+  return { root, mode, version: enabled ? version : null, purpose: analytics };
+}
+
+function marketingConfiguration(config) {
+  const root = config?.root.querySelector('[data-abl-marketing]');
+  const version = root?.dataset.ablConsentVersion;
+  return versionPattern.test(version ?? '') ? { root, mode: 'opt-in', version, purpose: marketing } : null;
 }
 
 function grantValue(config) {
@@ -27,17 +38,22 @@ function grantValue(config) {
 }
 
 function parseChoice(value, config) {
-  if (value === 'declined') return 'declined';
+  if (value === declineValue(config)) return 'declined';
   return value === grantValue(config) ? 'accepted' : null;
+}
+
+function declineValue(config) {
+  return config.purpose === marketing ? `declined:${config.version}` : 'declined';
 }
 
 function storedChoice(config) {
   try {
     const storage = window.localStorage;
-    let choice = parseChoice(storage.getItem(storageKey), config);
+    const { key } = config.purpose;
+    let choice = parseChoice(storage.getItem(key), config);
     if (choice === 'accepted' || (choice === null && config.mode === 'notice')) {
-      storage.removeItem(storageCheckKey);
-      choice = parseChoice(storage.getItem(storageKey), config);
+      storage.removeItem(`${key}-storage-check`);
+      choice = parseChoice(storage.getItem(key), config);
     }
     return { choice, available: true };
   } catch {
@@ -48,10 +64,11 @@ function storedChoice(config) {
 function saveChoice(choice, config) {
   try {
     const storage = window.localStorage;
-    const value = choice === 'accepted' ? grantValue(config) : 'declined';
-    if (choice === 'accepted') storage.removeItem(storageCheckKey);
-    storage.setItem(storageKey, value);
-    return storage.getItem(storageKey) === value;
+    const { key } = config.purpose;
+    const value = choice === 'accepted' ? grantValue(config) : declineValue(config);
+    if (choice === 'accepted') storage.removeItem(`${key}-storage-check`);
+    storage.setItem(key, value);
+    return storage.getItem(key) === value;
   } catch {
     return false;
   }
@@ -61,67 +78,81 @@ function isGrant(value) {
   return value === 'accepted' || value?.startsWith('accepted:');
 }
 
-function dispatchChange() {
-  window.dispatchEvent(new CustomEvent(consentEvent, { detail: { granted: analyticsAllowed() } }));
+function dispatchChange(purpose) {
+  const granted = purpose === marketing ? marketingAllowed() : analyticsAllowed();
+  window.dispatchEvent(new CustomEvent(purpose.event, { detail: { granted } }));
 }
 
 export function getConsentChoice() {
-  const config = configuration();
+  return getChoice(configuration());
+}
+
+function getChoice(config) {
   if (!config?.version) return null;
-  return fallbackChoice ?? storedChoice(config).choice;
+  return config.purpose.fallbackChoice ?? storedChoice(config).choice;
 }
 
 export function analyticsAllowed() {
-  const config = configuration();
-  if (!config?.version) return false;
+  return allowed(configuration());
+}
 
-  if (pendingWithdrawal) {
+export function marketingAllowed() {
+  return allowed(marketingConfiguration(configuration()));
+}
+
+function allowed(config) {
+  if (!config?.version) return false;
+  const { purpose } = config;
+
+  if (purpose.pendingWithdrawal) {
     if (!saveChoice('declined', config)) return false;
-    pendingWithdrawal = false;
-    fallbackChoice = null;
+    purpose.pendingWithdrawal = false;
+    purpose.fallbackChoice = null;
   }
 
-  if (fallbackChoice !== null) return false;
+  if (purpose.fallbackChoice !== null) return false;
   const { choice, available } = storedChoice(config);
   return available && (choice === 'accepted' || (config.mode === 'notice' && choice !== 'declined'));
 }
 
 export function setConsentChoice(choice) {
-  const config = configuration();
+  return setChoice(configuration(), choice);
+}
+
+function setChoice(config, choice) {
   if (!config?.version || (choice !== 'accepted' && choice !== 'declined')) return false;
+  const { purpose } = config;
 
   let saved = saveChoice(choice, config);
   let grantCleared = false;
   if (!saved && choice === 'declined' && config.mode === 'opt-in') {
     try {
       const storage = window.localStorage;
-      if (isGrant(storage.getItem(storageKey))) storage.removeItem(storageKey);
-      const current = storage.getItem(storageKey);
+      if (isGrant(storage.getItem(purpose.key))) storage.removeItem(purpose.key);
+      const current = storage.getItem(purpose.key);
       grantCleared = !isGrant(current);
-      saved = current === 'declined';
+      saved = current === declineValue(config);
     } catch {}
   }
 
-  pendingWithdrawal = !saved && !grantCleared && (choice === 'declined' || pendingWithdrawal);
-  fallbackChoice = saved ? null : 'declined';
-  dispatchChange();
-  return saved || (choice === 'declined' && fallbackChoice === null);
+  purpose.pendingWithdrawal = !saved && !grantCleared && (choice === 'declined' || purpose.pendingWithdrawal);
+  purpose.fallbackChoice = saved ? null : 'declined';
+  dispatchChange(purpose);
+  return saved || (choice === 'declined' && purpose.fallbackChoice === null);
 }
 
 function syncStorage(event) {
-  if (event.key !== storageKey && event.key !== null) return;
-  try {
-    if (event.storageArea && event.storageArea !== window.localStorage) return;
-  } catch {
-    dispatchChange();
-    return;
+  for (const purpose of [analytics, marketing]) {
+    if (event.key !== purpose.key && event.key !== null) continue;
+    try {
+      if (event.storageArea && event.storageArea !== window.localStorage) return;
+      if (!purpose.pendingWithdrawal) purpose.fallbackChoice = null;
+    } catch {}
+    if (purpose === analytics || mountedMarketing || marketingConfiguration(configuration())) dispatchChange(purpose);
   }
-  if (!pendingWithdrawal) fallbackChoice = null;
-  dispatchChange();
 }
 
-function render() {
-  const config = configuration();
+function render(config) {
   if (!config?.version) return;
   const { root } = config;
   const { dataset } = root;
@@ -130,16 +161,16 @@ function render() {
   const accept = root.querySelector('[data-abl-consent-accept]');
   const decline = root.querySelector('[data-abl-consent-decline]');
   if (status) status.textContent = '';
-  if (!title || !accept || !decline) return;
+  if (!accept || !decline) return;
 
-  const allowed = analyticsAllowed();
-  const declined = getConsentChoice() === 'declined';
-  const titleText = allowed ? dataset.ablConsentAllowedTitle
+  const granted = allowed(config);
+  const declined = getChoice(config) === 'declined';
+  const titleText = granted ? dataset.ablConsentAllowedTitle
     : declined ? dataset.ablConsentDeclinedTitle : dataset.ablConsentInitialTitle;
-  const acceptText = allowed ? dataset.ablConsentKeepAllowedLabel : dataset.ablConsentAcceptLabel;
-  const declineText = allowed ? dataset.ablConsentWithdrawLabel
+  const acceptText = granted ? dataset.ablConsentKeepAllowedLabel : dataset.ablConsentAcceptLabel;
+  const declineText = granted ? dataset.ablConsentWithdrawLabel
     : declined ? dataset.ablConsentKeepOffLabel : dataset.ablConsentDeclineLabel;
-  if (titleText !== undefined) title.textContent = titleText;
+  if (title && titleText !== undefined) title.textContent = titleText;
   if (acceptText !== undefined) accept.textContent = acceptText;
   if (declineText !== undefined) decline.textContent = declineText;
 }
@@ -161,14 +192,20 @@ function close(root, restoreFocus = true) {
   opener = null;
 }
 
-function choose(root, choice) {
-  if (setConsentChoice(choice)) {
-    close(root);
+function undecided(...choices) {
+  return choices.find((item) => item?.version && getChoice(item) === null);
+}
+
+function choose(root, selected, choice, other) {
+  const keepGrant = choice === 'accepted' && allowed(selected) && getChoice(selected) === 'accepted';
+  if (keepGrant || setChoice(selected, choice)) {
+    if (undecided(other)) other.root.querySelector('h3')?.focus();
+    else close(root);
     return;
   }
 
-  const status = root.querySelector('[data-abl-consent-status]');
-  if (status) status.textContent = root.dataset.ablConsentStorageError ?? '';
+  const status = selected.root.querySelector('[data-abl-consent-status]');
+  if (status) status.textContent = selected.root.dataset.ablConsentStorageError ?? '';
 }
 
 function handleClick(event) {
@@ -176,13 +213,16 @@ function handleClick(event) {
   const config = configuration();
   if (!config || !(event.target instanceof Element)) return;
   const { root } = config;
+  const marketingConfig = marketingConfiguration(config);
   const trigger = event.target.closest('[data-abl-consent-open]');
   if (root.id && trigger?.getAttribute('href') === `#${root.id}`) {
     event.preventDefault();
     opener = trigger;
-    render();
+    render(config);
+    render(marketingConfig);
     root.hidden = false;
-    const focusTarget = root.querySelector(config.version ? '[data-abl-consent-accept]' : '[data-abl-consent-close]');
+    const choice = undecided(config, marketingConfig) ?? (config.version ? config : marketingConfig);
+    const focusTarget = choice?.root.querySelector('[data-abl-consent-accept]') ?? root.querySelector('[data-abl-consent-close]');
     focusTarget?.focus();
     return;
   }
@@ -195,19 +235,25 @@ function handleClick(event) {
 
   if (event.target.closest('[data-abl-consent-close]')) {
     close(root);
-  } else if (config.version && event.target.closest('[data-abl-consent-accept]')) {
-    if (analyticsAllowed() && getConsentChoice() === 'accepted') close(root);
-    else choose(root, 'accepted');
-  } else if (config.version && event.target.closest('[data-abl-consent-decline]')) {
-    choose(root, 'declined');
+    return;
   }
+  const inMarketing = event.target.closest('[data-abl-marketing]');
+  const selected = inMarketing ? marketingConfig : config;
+  const other = inMarketing ? config : marketingConfig;
+  if (!selected?.version) return;
+  if (event.target.closest('[data-abl-consent-accept]')) choose(root, selected, 'accepted', other);
+  if (event.target.closest('[data-abl-consent-decline]')) choose(root, selected, 'declined', other);
 }
 
 function handleKeydown(event) {
   const root = configuration()?.root;
-  if (event.key !== 'Escape' || !root || root.hidden || !root.contains(document.activeElement)) return;
-  event.preventDefault();
-  close(root);
+  if (!root || root.hidden || !root.contains(document.activeElement)) return;
+  if (event.repeat && (event.key === 'Enter' || event.key === ' ')) {
+    event.preventDefault();
+  } else if (event.key === 'Escape') {
+    event.preventDefault();
+    close(root);
+  }
 }
 
 export function initConsent() {
@@ -216,7 +262,8 @@ export function initConsent() {
     document.addEventListener('click', handleClick);
     document.addEventListener('keydown', handleKeydown);
     window.addEventListener('storage', syncStorage);
-    window.addEventListener(consentEvent, render);
+    window.addEventListener(analytics.event, () => render(configuration()));
+    window.addEventListener(marketing.event, () => render(marketingConfiguration(configuration())));
     listenersInstalled = true;
   }
 
@@ -224,16 +271,26 @@ export function initConsent() {
   const root = config?.root ?? null;
   const mode = config?.mode ?? null;
   const version = config?.version ?? null;
-  if (root === mountedRoot && mode === mountedMode && version === mountedVersion) return;
+  const marketingConfig = marketingConfiguration(config);
+  const marketingRoot = marketingConfig?.root ?? null;
+  const marketingVersion = marketingConfig?.version ?? null;
+  const analyticsChanged = root !== mountedRoot || mode !== mountedMode || version !== mountedVersion;
+  const marketingChanged = marketingRoot !== mountedMarketing || marketingVersion !== mountedMarketingVersion;
+  if (!analyticsChanged && !marketingChanged) return;
   const hadRoot = mountedRoot !== null;
+  const hadMarketing = mountedMarketing !== null;
   if (mountedRoot && mountedRoot !== root) close(mountedRoot, false);
   mountedRoot = root;
   mountedMode = mode;
   mountedVersion = version;
+  mountedMarketing = marketingRoot;
+  mountedMarketingVersion = marketingVersion;
 
-  render();
-  if (root) root.hidden = !version || getConsentChoice() !== null;
-  if (hadRoot || version) dispatchChange();
+  render(config);
+  render(marketingConfig);
+  if (root) root.hidden = !undecided(config, marketingConfig);
+  if (analyticsChanged && (hadRoot || version)) dispatchChange(analytics);
+  if (marketingChanged && (hadMarketing || marketingConfig)) dispatchChange(marketing);
 }
 
 if (typeof document !== 'undefined') {

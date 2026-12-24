@@ -12,6 +12,26 @@ const policies = {
   off: { enabled: false },
   notice: { enabled: true, mode: 'notice', basis: 'Test fixture basis', version: 'v1' },
   updated: { enabled: true, version: 'v2' },
+  'marketing-only': { enabled: false },
+};
+
+const marketing = {
+  enabled: true,
+  label: 'Marketing',
+  purpose: 'Measure which ads lead to purchases.',
+  data: 'Ad and purchase identifiers.',
+  retention: 'For the duration of the test.',
+  recipients: 'Local fixture server.',
+  transfers: 'No external transfers.',
+  copy: {
+    dialogTitle: 'Privacy choices',
+    accept: 'Accept marketing',
+    decline: 'Decline marketing',
+    keepAllowed: 'Keep marketing allowed',
+    keepOff: 'Keep marketing off',
+    withdraw: 'Withdraw marketing permission',
+    storageError: 'Your browser could not save your choice. Marketing is off on this page.',
+  },
 };
 
 function policyFor(scenario) {
@@ -29,6 +49,9 @@ function policyFor(scenario) {
       transfers: 'No external transfers.',
       ...(Object.hasOwn(policies, scenario) ? policies[scenario] : {}),
     },
+    marketing: scenario?.startsWith('marketing')
+      ? { ...marketing, version: scenario === 'marketing-updated' ? 'm2' : 'm1' }
+      : undefined,
   };
 }
 
@@ -42,6 +65,9 @@ function record() {
 window.addEventListener('abl:analytics-consent', (event) => {
   document.documentElement.dataset.grant = String(event.detail.granted);
   if (event.detail.granted) record();
+});
+window.addEventListener('abl:marketing-consent', ({ detail }) => {
+  document.documentElement.dataset.marketingGrant = String(detail.granted);
 });
 document.querySelector('[data-test-measure]')?.addEventListener('click', record);
 const template = document.querySelector('[data-test-consent-template]');
@@ -121,7 +147,7 @@ createServer(async (request, response) => {
     } else if (url.pathname === '/' || url.pathname === '/privacy') {
       const scenario = url.searchParams.get('scenario');
       const policy = policyFor(scenario);
-      const search = scenario && Object.hasOwn(policies, scenario) ? `?scenario=${scenario}` : '';
+      const search = scenario && (Object.hasOwn(policies, scenario) || policy.marketing) ? `?scenario=${scenario}` : '';
       const main = url.pathname === '/privacy'
         ? renderPrivacy(policy)
         : '<h1>Consent test site</h1><button type="button" data-test-measure>Measure another view</button>';
