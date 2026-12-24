@@ -1,5 +1,5 @@
 import { escapeHtml, validateLink } from './html.js';
-import { analyticsPolicyVersion } from './policy.js';
+import { analyticsPolicyVersion, marketingPolicyVersion } from './policy.js';
 
 const defaults = Object.freeze({
   privacy: 'Privacy policy',
@@ -42,8 +42,27 @@ function policyLink(href) {
   return escapeHtml(href);
 }
 
+function renderMarketing({ label, purpose, copy }, version) {
+  const t = (key) => escapeHtml(copy[key]);
+  return `
+  <section class="abl-consent-marketing" aria-labelledby="abl-marketing-title" data-abl-marketing
+    data-abl-consent-version="${escapeHtml(version)}"
+    data-abl-consent-accept-label="${t('accept')}" data-abl-consent-decline-label="${t('decline')}"
+    data-abl-consent-keep-allowed-label="${t('keepAllowed')}" data-abl-consent-keep-off-label="${t('keepOff')}"
+    data-abl-consent-withdraw-label="${t('withdraw')}" data-abl-consent-storage-error="${t('storageError')}">
+    <h3 id="abl-marketing-title">${escapeHtml(label)}</h3>
+    <p>${escapeHtml(purpose)}</p>
+    <p role="status" data-abl-consent-status></p>
+    <div class="abl-consent-actions">
+      <button class="abl-consent-choice" type="button" data-abl-consent-accept>${t('accept')}</button>
+      <button class="abl-consent-choice" type="button" data-abl-consent-decline>${t('decline')}</button>
+    </div>
+  </section>`;
+}
+
 export function renderConsent({ policy, policyHref = '/privacy', mode, copy } = {}) {
   const version = analyticsPolicyVersion(policy);
+  const marketing = marketingPolicyVersion(policy);
   const policyMode = policy?.analytics?.mode ?? 'opt-in';
   if (mode !== undefined && mode !== policyMode) throw new TypeError('Consent mode must match the privacy policy');
   if (policyMode !== 'opt-in' && policyMode !== 'notice') throw new TypeError('Invalid consent mode');
@@ -61,16 +80,19 @@ export function renderConsent({ policy, policyHref = '/privacy', mode, copy } = 
     <button class="abl-consent-choice" type="button" data-abl-consent-decline>${t('decline')}</button>
   </div>` : '';
 
-  return `<div class="abl-consent" id="privacy-choices" role="dialog" aria-labelledby="abl-consent-title"
-  aria-describedby="abl-consent-description" data-abl-consent data-abl-consent-mode="${policyMode}"
+  const heading = marketing ? 'abl-choices-title' : 'abl-consent-title';
+  const describedBy = marketing ? '' : 'aria-describedby="abl-consent-description" ';
+  return `<div class="abl-consent" id="privacy-choices" role="dialog" aria-labelledby="${heading}"
+  ${describedBy}data-abl-consent data-abl-consent-mode="${policyMode}"
   data-abl-consent-version="${escapeHtml(version ?? '')}" data-abl-consent-allowed-title="${t(notice ? 'noticeTitle' : 'allowedTitle')}"
   data-abl-consent-declined-title="${t('declinedTitle')}" data-abl-consent-initial-title="${t('initialTitle')}"
   data-abl-consent-accept-label="${t('accept')}" data-abl-consent-decline-label="${t('decline')}"
   data-abl-consent-keep-allowed-label="${t('keepAllowed')}" data-abl-consent-keep-off-label="${t('keepOff')}"
   data-abl-consent-withdraw-label="${t('withdraw')}" data-abl-consent-storage-error="${t('storageError')}" hidden>
-  <h2 id="abl-consent-title" data-abl-consent-title>${title}</h2>
+  ${marketing ? `<h2 id="abl-choices-title">${escapeHtml(policy.marketing.copy.dialogTitle)}</h2>
+  <h3 id="abl-consent-title" data-abl-consent-title>${title}</h3>` : `<h2 id="abl-consent-title" data-abl-consent-title>${title}</h2>`}
   <p id="abl-consent-description">${description}</p>
-  <p role="status" data-abl-consent-status></p>${actions}
+  <p role="status" data-abl-consent-status></p>${actions}${marketing ? renderMarketing(policy.marketing, marketing) : ''}
   <div class="abl-consent-links">
     <a href="${href}">${t('privacy')}</a>
     <button class="abl-consent-close" type="button" data-abl-consent-close>${t('close')}</button>

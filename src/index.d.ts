@@ -51,7 +51,28 @@ export interface PrivacyCopy extends TermsCopy {
 
 export interface PrivacyPolicy extends LegalPage {
   analytics?: AnalyticsPolicy
+  marketing?: MarketingPolicy
   copy?: PrivacyCopy
+}
+
+export type MarketingPolicy = { enabled: false } | {
+  enabled: true
+  version: string
+  label: string
+  purpose: string
+  data: string
+  retention: string
+  recipients: string
+  transfers: string
+  copy: {
+    dialogTitle: string
+    accept: string
+    decline: string
+    keepAllowed: string
+    keepOff: string
+    withdraw: string
+    storageError: string
+  }
 }
 
 export interface ConsentCopy {

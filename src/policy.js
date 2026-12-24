@@ -122,6 +122,30 @@ export function analyticsPolicyVersion(policy) {
   return version
 }
 
+export function marketingPolicyVersion(policy) {
+  const version = validateMarketing(policy)
+  if (version !== null && policy.analytics?.enabled !== true) {
+    validateDocument(policy, privacyCopy)
+  }
+  return version
+}
+
+function validateMarketing(policy) {
+  const marketing = policy?.marketing
+  if (marketing === undefined || marketing?.enabled === false) return null
+  if (marketing?.enabled !== true) throw new TypeError('marketing.enabled must be a boolean')
+  if (typeof marketing.version !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(marketing.version)) {
+    throw new TypeError('marketing.version must be a valid policy revision')
+  }
+  for (const field of ['label', ...Object.keys(analyticsFields)]) {
+    requireText(marketing[field], `marketing.${field}`)
+  }
+  for (const key of ['dialogTitle', 'accept', 'decline', 'keepAllowed', 'keepOff', 'withdraw', 'storageError']) {
+    requireText(marketing.copy?.[key], `marketing.copy.${key}`)
+  }
+  return marketing.version
+}
+
 function renderController(copy) {
   return `<section>
     <h2>${copy.controllerHeading}</h2>
@@ -161,13 +185,19 @@ function renderAnalytics(analytics, copy, version) {
 
 export function renderPrivacy(policy) {
   const version = validateAnalytics(policy)
+  const marketing = validateMarketing(policy) === null ? null : policy.marketing
   const copy = validateDocument(policy, privacyCopy)
+  const marketingSection = marketing ? `
+    <section>
+      <h2>${escapeHtml(marketing.label)}</h2>
+      ${Object.keys(analyticsFields).map(field => `<p>${escapeHtml(marketing[field])}</p>`).join('\n      ')}
+    </section>` : ''
   return `<article class="abl-legal">
     <h1>${escapeHtml(policy.title)}</h1>
     <p>${escapeHtml(policy.intro)}</p>
     ${renderController(copy)}
     ${renderSections(policy.sections)}
-    ${renderAnalytics(policy.analytics, copy, version)}
+    ${renderAnalytics(policy.analytics, copy, version)}${marketingSection}
     <section>
       <h2>${copy.rightsHeading}</h2>
       <p>${copy.rightsDescription}</p>

@@ -5,7 +5,7 @@ Render consent, privacy and terms with one verified controller record. Each site
 ## Install a tagged release
 
 ```sh
-npm install github:logical-luke/abl-legal#v1.0.0
+npm install github:logical-luke/abl-legal#v1.1.0
 npx abl-legal copy public
 ```
 
@@ -69,6 +69,24 @@ Use idempotent start and stop functions. If starting awaits an SDK import, reche
 Consent uses one first-party browser value. An accepted choice applies only to its published policy revision and consent mode. A stale, unscoped or notice-mode acknowledgment cannot authorize opt-in measurement. A saved decline carries across revisions. If storage rejects a choice, the current page fails closed.
 
 For Vue client-rendered pages, call the copied module's `initConsent()` after mounting the prompt. For Astro server-rendered layouts the module initializes automatically.
+
+## Offer marketing as a separate opt-in
+
+Set `policy.marketing.enabled` to `true` only after publishing the marketing disclosure. Supply `version`, `label`, `purpose`, `data`, `retention`, `recipients` and `transfers`. Provide a complete localized `marketing.copy` with `dialogTitle`, `accept`, `decline`, `keepAllowed`, `keepOff`, `withdraw` and `storageError`. Give the buttons purpose-specific names and explain in the disclosure how to withdraw from Privacy choices. The dialog shows the marketing label and purpose. The privacy page also shows the data, retention, recipients and transfers, so write those fields as standalone disclosures.
+
+Omit `marketing` or set `marketing: { enabled: false }` for the analytics-only prompt. Marketing is off until explicitly allowed. Its own policy revision applies to both answers. Update it when the scope changes to ask for a new marketing choice independently of analytics.
+
+```js
+import { marketingAllowed } from '/abl-legal/consent.js'
+
+window.addEventListener('abl:marketing-consent', ({ detail }) => {
+  if (detail.granted && marketingAllowed()) startMarketing()
+  else stopMarketing()
+})
+if (marketingAllowed()) startMarketing()
+```
+
+Apply the same idempotent start, stop and asynchronous permission checks as for analytics. Marketing remains off when the browser cannot store a usable grant.
 
 ## Verify
 
