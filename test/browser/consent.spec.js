@@ -223,6 +223,27 @@ test('explicit notice can opt out and remains off after reloading', async ({ pag
   expect(hits).toHaveLength(1);
 });
 
+test('closes the notice prompt when the withdrawal write succeeds on retry', async ({ page }) => {
+  await page.addInitScript((name) => {
+    localStorage.setItem(name, 'accepted:notice:v1');
+    const setItem = Storage.prototype.setItem;
+    let failed = false;
+    Storage.prototype.setItem = function (candidate, value) {
+      if (candidate === name && value === 'declined' && !failed) {
+        failed = true;
+        throw new Error('Temporary storage failure');
+      }
+      setItem.call(this, candidate, value);
+    };
+  }, key);
+  await visit(page, '/?scenario=notice');
+  await opener(page).click();
+  await decline(page).click();
+  expect(await stored(page)).toBe('declined');
+  await expect(prompt(page)).toBeHidden();
+  await expect(page.locator('html')).toHaveAttribute('data-grant', 'false');
+});
+
 test('requires opt-in after a notice grant on the same revision', async ({ page }) => {
   const hits = monitor(page);
   await visit(page, '/?scenario=notice');
@@ -294,7 +315,7 @@ test('allows and withdraws marketing independently after accepting analytics alo
   await accept(page).click();
   await expect.poll(() => hits.length).toBe(1);
   expect(await marketingAllowed(page)).toBe(false);
-  await expect(marketingGroup(page).getByRole('button', { name: 'Accept marketing' })).toBeFocused();
+  await expect(marketingGroup(page).getByRole('heading', { name: 'Marketing' })).toBeFocused();
   await marketingGroup(page).getByRole('button', { name: 'Accept marketing' }).click();
   await expect(prompt(page)).toBeHidden();
   await expect(page.locator('html')).toHaveAttribute('data-marketing-grant', 'true');
@@ -313,6 +334,23 @@ test('allows and withdraws marketing independently after accepting analytics alo
   await page.getByRole('button', { name: 'Measure another view' }).click();
   await expect.poll(() => hits.length).toBe(2);
 });
+
+for (const answer of ['Accept analytics', 'Decline analytics']) {
+  test(`holding Enter on ${answer} leaves marketing undecided`, async ({ page }) => {
+    await visit(page, '/?scenario=marketing');
+    await prompt(page).getByRole('button', { name: answer }).focus();
+    await page.keyboard.down('Enter');
+    await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    await expect(marketingGroup(page).getByRole('heading', { name: 'Marketing' })).toBeFocused();
+    expect(await page.evaluate(name => localStorage.getItem(name), marketingKey)).toBeNull();
+    expect(await marketingAllowed(page)).toBe(false);
+    await page.keyboard.press('Tab');
+    await expect(marketingGroup(page).getByRole('button', { name: 'Accept marketing' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    expect(await marketingAllowed(page)).toBe(true);
+  });
+}
 
 for (const previous of ['accepted:opt-in:m1', 'declined:m1']) {
   test(`asks only for marketing after revising a saved ${previous} choice`, async ({ page }) => {

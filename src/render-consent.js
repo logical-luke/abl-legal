@@ -50,7 +50,7 @@ function renderMarketing({ label, purpose, copy }, version) {
     data-abl-consent-accept-label="${t('accept')}" data-abl-consent-decline-label="${t('decline')}"
     data-abl-consent-keep-allowed-label="${t('keepAllowed')}" data-abl-consent-keep-off-label="${t('keepOff')}"
     data-abl-consent-withdraw-label="${t('withdraw')}" data-abl-consent-storage-error="${t('storageError')}">
-    <h3 id="abl-marketing-title">${escapeHtml(label)}</h3>
+    <h3 id="abl-marketing-title" tabindex="-1">${escapeHtml(label)}</h3>
     <p>${escapeHtml(purpose)}</p>
     <p role="status" data-abl-consent-status></p>
     <div class="abl-consent-actions">
@@ -90,7 +90,7 @@ export function renderConsent({ policy, policyHref = '/privacy', mode, copy } = 
   data-abl-consent-keep-allowed-label="${t('keepAllowed')}" data-abl-consent-keep-off-label="${t('keepOff')}"
   data-abl-consent-withdraw-label="${t('withdraw')}" data-abl-consent-storage-error="${t('storageError')}" hidden>
   ${marketing ? `<h2 id="abl-choices-title">${escapeHtml(policy.marketing.copy.dialogTitle)}</h2>
-  <h3 id="abl-consent-title" data-abl-consent-title>${title}</h3>` : `<h2 id="abl-consent-title" data-abl-consent-title>${title}</h2>`}
+  <h3 id="abl-consent-title" data-abl-consent-title tabindex="-1">${title}</h3>` : `<h2 id="abl-consent-title" data-abl-consent-title>${title}</h2>`}
   <p id="abl-consent-description">${description}</p>
   <p role="status" data-abl-consent-status></p>${actions}${marketing ? renderMarketing(policy.marketing, marketing) : ''}
   <div class="abl-consent-links">

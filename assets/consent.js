@@ -138,7 +138,7 @@ function setChoice(config, choice) {
   purpose.pendingWithdrawal = !saved && !grantCleared && (choice === 'declined' || purpose.pendingWithdrawal);
   purpose.fallbackChoice = saved ? null : 'declined';
   dispatchChange(purpose);
-  return saved;
+  return saved || (choice === 'declined' && purpose.fallbackChoice === null);
 }
 
 function syncStorage(event) {
@@ -199,7 +199,7 @@ function undecided(...choices) {
 function choose(root, selected, choice, other) {
   const keepGrant = choice === 'accepted' && allowed(selected) && getChoice(selected) === 'accepted';
   if (keepGrant || setChoice(selected, choice)) {
-    if (undecided(other)) other.root.querySelector('[data-abl-consent-accept]')?.focus();
+    if (undecided(other)) other.root.querySelector('h3')?.focus();
     else close(root);
     return;
   }
@@ -247,9 +247,13 @@ function handleClick(event) {
 
 function handleKeydown(event) {
   const root = configuration()?.root;
-  if (event.key !== 'Escape' || !root || root.hidden || !root.contains(document.activeElement)) return;
-  event.preventDefault();
-  close(root);
+  if (!root || root.hidden || !root.contains(document.activeElement)) return;
+  if (event.repeat && (event.key === 'Enter' || event.key === ' ')) {
+    event.preventDefault();
+  } else if (event.key === 'Escape') {
+    event.preventDefault();
+    close(root);
+  }
 }
 
 export function initConsent() {
