@@ -24,7 +24,7 @@ test('an inactive policy renders the shared controller and rights without claimi
   assert.equal(analyticsPolicyVersion({ analytics: { enabled: false } }), null)
   const html = renderPrivacy(policy)
   assert.match(html, /Łukasz Ziaja, trading as AppsByLuke/)
-  assert.match(html, /al\. Wiśniowa 36a\/304, 53-137 Wrocław, Poland/)
+  assert.match(html, /ul\. Działkowa 20a, 55-040 Bielany Wrocławskie, Poland/)
   assert.match(html, /href="mailto:luke@appsbyluke\.com"/)
   assert.match(html, /Analytics is currently off/)
   assert.match(html, /Your privacy rights/)
@@ -153,7 +153,7 @@ test('localized terms use the complete common copy without privacy or analytics 
   }
   const html = renderTerms({ ...policy, copy })
   assert.match(html, /<h2>Usługodawca<\/h2>/)
-  assert.match(html, /Adres: al\. Wiśniowa/)
+  assert.match(html, /Adres: ul\. Działkowa/)
   assert.match(html, /Kontakt <a href="mailto:luke@appsbyluke\.com"/)
   assert.throws(() => renderTerms({ ...policy, copy: { ...copy, emailLabel: '' } }), /copy\.emailLabel/)
 })

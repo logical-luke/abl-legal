@@ -3,7 +3,7 @@ import { escapeHtml, validateLink } from './html.js'
 const controller = {
   name: 'Łukasz Ziaja',
   tradingName: 'AppsByLuke',
-  address: 'al. Wiśniowa 36a/304, 53-137 Wrocław, Poland',
+  address: 'ul. Działkowa 20a, 55-040 Bielany Wrocławskie, Poland',
   email: 'luke@appsbyluke.com',
 }
 
