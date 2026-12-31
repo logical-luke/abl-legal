@@ -1,0 +1,26 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "github>logical-luke/work-system//renovate/default"
+  ],
+  "constraints": {
+    "node": "^22.0.0",
+    "npm": "^11.0.0"
+  },
+  "packageRules": [
+    {
+      "matchManagers": [
+        "npm"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "npm packages",
+      "labels": [
+        "dependencies",
+        "deps:routine"
+      ]
+    }
+  ]
+}
